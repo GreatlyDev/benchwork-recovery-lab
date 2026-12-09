@@ -4,6 +4,15 @@ Can a restored PostgreSQL database give the next open workshop seat to the right
 
 Each feature starts on its own branch and reaches `main` through a pull request.
 
+## Live S3 restore result
+
+On December 9, 2026, the drill recovered all six sample reservations from a versioned S3 backup in `us-east-1`. After removing the source database and its local dump, the drill downloaded the 6,743-byte archive, checked its SHA-256, and restored it into a fresh PostgreSQL 17 container. The download, restore, and verification of the six original positions took 5.11 seconds in this run.
+
+| Checkpoint | Confirmed visitors | Waitlist, front to back |
+| --- | --- | --- |
+| Immediately after restore | first, second, third | fourth, fifth, sixth |
+| After seventh joined and second canceled | first, third, fourth | fifth, sixth, seventh |
+
 ## Sample queue
 
 The lab uses [Benchwork's PostgreSQL migration at bdc920d](https://github.com/GreatlyDev/workshop-waitlist/blob/bdc920d95f5c31122d5781f4cd79acf037000e34/db/001_workshop.sql). The seed calls the same reservation function as the app. One early visitor cancels, leaving a gap in the queue IDs. The remaining visitors have these places.
