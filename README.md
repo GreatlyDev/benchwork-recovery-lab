@@ -83,9 +83,9 @@ To pause the weekly runs, open the live workflow in GitHub Actions and select **
 
 ### Recovery failure alerts
 
-When the live recovery job fails, GitHub Actions opens an issue with a link to the failed attempt. This covers AWS authentication, the S3 transfer, PostgreSQL restore and queue checks. Each failed run gets one issue, even if someone retries it. A successful run skips the alert.
+When the live recovery job fails, GitHub Actions opens an issue with a link to the failed attempt. This covers AWS authentication, the S3 transfer, PostgreSQL restore and queue checks. Each failed run gets one issue, even if someone retries it. After the next healthy live restore verifies the queue and promotion, the bot comments on each open recovery alert with a link to the passing attempt and closes it as completed.
 
-To test an alert, select **Run workflow** on `main` and choose `restore-target` or `waitlist-order`. The first points `pg_restore` at a missing database after the S3 download. The second moves visitor 4 from first to third on the restored waitlist while keeping the same six reservations. Both tests use a disposable database and leave the S3 archive intact. Check the failure and its test issue, then run again with `none` for a healthy restore. Scheduled runs always use `none`.
+To test an alert, select **Run workflow** on `main` and choose `restore-target` or `waitlist-order`. The first points `pg_restore` at a missing database after the S3 download. The second moves visitor 4 from first to third on the restored waitlist while keeping the same six reservations. Both tests use a disposable database and leave the S3 archive intact. Verify the issue is open, then run again with `none`. The issue should close with a link to that healthy run. Scheduled runs always use `none`.
 
 ## Inspect a CI run
 
