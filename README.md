@@ -81,6 +81,12 @@ gh secret set RECOVERY_S3_BUCKET --repo $repo --body $env:TF_VAR_bucket_name
 
 To pause the weekly runs, open the live workflow in GitHub Actions and select **Disable workflow** from its menu.
 
+### Recovery failure alerts
+
+When the live recovery job fails, GitHub Actions opens an issue with a link to the failed attempt. This covers AWS authentication, the S3 transfer, PostgreSQL restore and queue checks. Each failed run gets one issue, even if someone retries it. A successful run skips the alert.
+
+To test an alert, select **Run workflow** on `main` and choose `restore-target` or `waitlist-order`. The first points `pg_restore` at a missing database after the S3 download. The second moves visitor 4 from first to third on the restored waitlist while keeping the same six reservations. Both tests use a disposable database and leave the S3 archive intact. Check the failure and its test issue, then run again with `none` for a healthy restore. Scheduled runs always use `none`.
+
 ## Inspect a CI run
 
 [GitHub Actions](https://github.com/GreatlyDev/benchwork-recovery-lab/actions/workflows/recovery.yml) runs the same drill on pull requests and merges to `main`. Open a run summary for its seat order, promotion result, elapsed time and archive checksum. Each successful run keeps its JSON report for 14 days. To repeat the drill from GitHub, open the workflow and select **Run workflow**.

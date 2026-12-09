@@ -116,6 +116,8 @@ def download_backup(backup, destination):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--s3-bucket", help="Back up to this versioned private bucket and restore from S3")
+    parser.add_argument("--alert-test", choices=["none", "restore-target", "waitlist-order"], default="none",
+                        help="Introduce a failure on the disposable restore target to test issue alerts")
     args = parser.parse_args()
     artifacts = ROOT / "artifacts"
     artifacts.mkdir(exist_ok=True)
@@ -147,10 +149,15 @@ def main():
     digest = hashlib.sha256(saved).hexdigest()
     require_equal(digest, checksum.read_text(encoding="ascii").strip(), "archive SHA-256")
     with fresh_server() as recovered:
+        database = "missing_alert_test_db" if args.alert_test == "restore-target" else "benchwork"
         docker("exec", "-i", recovered, "pg_restore", "--exit-on-error", "--single-transaction",
-               "--no-owner", "-U", "postgres", "-d", "benchwork", data=saved)
-        require_equal(snapshot(recovered), before, "restored rows in queue order")
+               "--no-owner", "-U", "postgres", "-d", database, data=saved)
+        if args.alert_test == "waitlist-order":
+            # Rejoin at the end: the counts stay correct but the FIFO order changes.
+            action(recovered, "cancel", "fourth")
+            action(recovered, "reserve", "fourth")
         verify_places(recovered, SEATS, WAITLIST)
+        require_equal(snapshot(recovered), before, "restored rows in queue order")
         verified_seconds = round(time.monotonic() - started, 2)
         require_equal(action(recovered, "status", "withdrawn")["registration"], None, "withdrawn visitor")
         require_equal(action(recovered, "reserve", "seventh")["registration"],
