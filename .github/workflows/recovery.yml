@@ -10,12 +10,26 @@ permissions:
   contents: read
 
 jobs:
+  terraform:
+    name: Validate private backup storage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: "1.12.2"
+      - run: terraform -chdir=terraform fmt -check
+      - run: terraform -chdir=terraform init -backend=false -input=false -lockfile=readonly
+      - run: terraform -chdir=terraform validate
   restore:
     name: Restore and verify the queue
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Check S3 backup safeguards
+        run: python3 -m unittest discover -s tests
       - name: Back up, restore and verify
         run: python3 drill.py
       - name: Summarize the recovered queue

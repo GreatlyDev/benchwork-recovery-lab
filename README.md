@@ -28,6 +28,27 @@ On the empty target, `pg_restore` runs in one transaction. The drill compares al
 
 A passing run writes `report.json` beside the archive. The elapsed time starts after source removal and ends once the restored rows and visitor positions pass. It includes starting the replacement server. Absolute expiry timestamps survive recovery, so a later restore of the same archive will show expired registrations once their original 30 minutes have passed.
 
+## Restore from a private S3 bucket
+
+Sign in to the intended AWS account with AWS CLI v2, and select the same profile and region for Terraform and the drill. The example below uses PowerShell and `us-east-1`. It requires Terraform 1.10 or later in the 1.x series.
+
+```powershell
+$env:AWS_PROFILE = "benchwork-personal"
+$env:AWS_REGION = "us-east-1"
+aws sts get-caller-identity
+$env:TF_VAR_account_id = Read-Host "Intended 12-digit AWS account ID"
+$env:TF_VAR_region = $env:AWS_REGION
+terraform -chdir=terraform init
+terraform -chdir=terraform plan -out=lab.tfplan
+terraform -chdir=terraform apply lab.tfplan
+$bucket = terraform -chdir=terraform output -raw bucket_name
+python drill.py --s3-bucket $bucket
+```
+
+Terraform creates a versioned bucket with all four public access blocks, ACLs disabled, default SSE-S3 encryption, and a policy requiring HTTPS. The drill checks the owner, public access blocks and versioning before uploading. It writes the archive under a unique key in `drills/`, verifies the S3 upload checksum and removes its original local dump. After the source server is gone, it downloads the recorded S3 version into a new file. Its bytes must match the original SHA-256 before PostgreSQL can restore them. The same seat-order and promotion checks run against the restored database. The local report includes the S3 object key and version ID.
+
+S3 storage and requests use standard AWS pricing. The lifecycle rule expires current backups after seven days and removes noncurrent versions after one more day. S3 processes expirations asynchronously. Keep the local Terraform state for later management. To retire the lab, empty all versions and delete markers from its bucket, then review and run `terraform -chdir=terraform destroy`. Terraform refuses to delete a nonempty bucket.
+
 ## Inspect a CI run
 
 [GitHub Actions](https://github.com/GreatlyDev/benchwork-recovery-lab/actions/workflows/recovery.yml) runs the same drill on pull requests and merges to `main`. Open a run summary for its seat order, promotion result, elapsed time and archive checksum. Each successful run keeps its JSON report for 14 days. To repeat the drill from GitHub, open the workflow and select **Run workflow**.

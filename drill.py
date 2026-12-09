@@ -1,5 +1,7 @@
 """Run a Benchwork backup and recovery drill against two disposable PostgreSQL servers."""
 
+import argparse
+import base64
 import hashlib
 import json
 import subprocess
@@ -7,6 +9,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 
 ROOT = Path(__file__).resolve().parent
@@ -77,12 +80,49 @@ def snapshot(server):
     """)
 
 
+def aws(*args):
+    result = subprocess.run(["aws", *args, "--output", "json", "--no-cli-pager"],
+                            stdout=subprocess.PIPE, check=True)
+    return json.loads(result.stdout)
+
+
+def upload_backup(bucket, archive, sha256):
+    owner = aws("sts", "get-caller-identity")["Account"]
+    target = ["--bucket", bucket, "--expected-bucket-owner", owner]
+    public_block = aws("s3api", "get-public-access-block", *target)["PublicAccessBlockConfiguration"]
+    required = ["BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets"]
+    if not all(public_block.get(setting) is True for setting in required):
+        raise RuntimeError("The backup bucket must enable all four S3 Block Public Access settings")
+    require_equal(aws("s3api", "get-bucket-versioning", *target).get("Status"), "Enabled", "S3 versioning")
+    key = f"drills/{uuid4()}/benchwork.dump"
+    checksum = base64.b64encode(bytes.fromhex(sha256)).decode("ascii")
+    result = aws("s3api", "put-object", *target, "--key", key, "--body", str(archive),
+                 "--server-side-encryption", "AES256", "--checksum-algorithm", "SHA256",
+                 "--checksum-sha256", checksum, "--if-none-match", "*")
+    require_equal(result.get("ChecksumSHA256"), checksum, "S3 upload checksum")
+    version = result.get("VersionId")
+    if not version or version == "null":
+        raise RuntimeError("S3 did not return a version ID for the backup")
+    return {"bucket": bucket, "key": key, "version_id": version, "owner": owner}
+
+
+def download_backup(backup, destination):
+    result = aws("s3api", "get-object", "--bucket", backup["bucket"], "--key", backup["key"],
+                 "--version-id", backup["version_id"], "--expected-bucket-owner", backup["owner"],
+                 "--checksum-mode", "ENABLED", str(destination))
+    require_equal(result.get("VersionId"), backup["version_id"], "downloaded S3 version")
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--s3-bucket", help="Back up to this versioned private bucket and restore from S3")
+    args = parser.parse_args()
     artifacts = ROOT / "artifacts"
     artifacts.mkdir(exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="drill-", dir=artifacts))
     archive = run / "benchwork.dump"
     checksum = run / "benchwork.dump.sha256"
+    backup = None
 
     with fresh_server() as source:
         for filename in ["001_workshop.sql", "seed.sql"]:
@@ -93,9 +133,16 @@ def main():
                       [hashlib.sha256(name.encode()).hexdigest() for name in SEATS + WAITLIST],
                       "source queue order")
         archive.write_bytes(docker("exec", source, "pg_dump", "-Fc", "-U", "postgres", "benchwork"))
-        checksum.write_text(hashlib.sha256(archive.read_bytes()).hexdigest() + "\n", encoding="ascii")
+        source_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        checksum.write_text(source_digest + "\n", encoding="ascii")
+        if args.s3_bucket:
+            backup = upload_backup(args.s3_bucket, archive, source_digest)
+            archive.unlink()
 
     started = time.monotonic()
+    if backup:
+        archive = run / "restored-from-s3.dump"
+        download_backup(backup, archive)
     saved = archive.read_bytes()
     digest = hashlib.sha256(saved).hexdigest()
     require_equal(digest, checksum.read_text(encoding="ascii").strip(), "archive SHA-256")
@@ -116,6 +163,8 @@ def main():
               "remaining_waitlist": ["fifth", "sixth", "seventh"],
               "archive_bytes": len(saved), "archive_sha256": digest,
               "seconds_to_verified_restore": verified_seconds}
+    if backup:
+        report["s3"] = {key: backup[key] for key in ("bucket", "key", "version_id")}
     (run / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"PASS | Restored seats: {', '.join(SEATS)} | Waitlist: {', '.join(WAITLIST)}")
     print("Canceling second promoted fourth. New visitor seventh stayed behind fifth and sixth.")
