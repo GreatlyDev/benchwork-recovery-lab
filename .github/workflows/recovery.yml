@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Back up, restore and verify
         run: python3 drill.py
       - name: Summarize the recovered queue
@@ -27,7 +27,7 @@ jobs:
                  "", "Archive SHA-256: `" + .archive_sha256 + "`"' \
             artifacts/drill-*/report.json >> "$GITHUB_STEP_SUMMARY"
       - name: Save verification report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: recovery-report
           path: artifacts/drill-*/report.json
