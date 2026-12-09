@@ -4,6 +4,15 @@ on:
   schedule:
     - cron: '17 9 * * 1'
   workflow_dispatch:
+    inputs:
+      alert_test:
+        description: Introduce a failure on the disposable restore target
+        type: choice
+        default: none
+        options:
+          - none
+          - restore-target
+          - waitlist-order
 
 permissions: {}
 
@@ -35,9 +44,10 @@ jobs:
       - name: Back up to S3 and recover the queue
         env:
           BACKUP_BUCKET: ${{ secrets.RECOVERY_S3_BUCKET }}
+          ALERT_TEST: ${{ inputs.alert_test || 'none' }}
         run: |
           : "${BACKUP_BUCKET:?Set the RECOVERY_S3_BUCKET repository secret}"
-          python3 drill.py --s3-bucket "$BACKUP_BUCKET"
+          python3 drill.py --s3-bucket "$BACKUP_BUCKET" --alert-test "$ALERT_TEST"
       - name: Publish the verified queue
         run: |
           jq -e 'select(.s3.version_id != null and .s3.version_id != "null") |
@@ -56,3 +66,45 @@ jobs:
           path: recovery-report.json
           if-no-files-found: error
           retention-days: 14
+
+  alert:
+    name: Open a recovery failure issue
+    needs: recover
+    if: ${{ always() && needs.recover.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Report the failed run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALERT_TEST: ${{ inputs.alert_test || 'none' }}
+        run: |
+          set -euo pipefail
+          marker="<!-- live-s3-recovery-run=$GITHUB_RUN_ID -->"
+          # A rerun keeps its run ID. Include closed issues so a retry cannot reopen a drill incident.
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100&creator=github-actions%5Bbot%5D" |
+            jq -r --arg marker "$marker" '.[] | select(.pull_request == null and ((.body // "") | contains($marker))) | .html_url')
+          if [[ -n "$existing" ]]; then
+            echo "Issue already recorded: $existing"
+            exit 0
+          fi
+
+          title="Live S3 recovery failed (run $GITHUB_RUN_NUMBER)"
+          context="The live S3 backup and recovery job failed."
+          if [[ "$ALERT_TEST" != none ]]; then
+            title="Alert test ($ALERT_TEST) for S3 recovery run $GITHUB_RUN_NUMBER"
+            context="This manual alert test requested the **$ALERT_TEST** failure on the disposable PostgreSQL target."
+          fi
+          attempt="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          commit="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file - <<EOF
+          $context
+
+          Open the [failed run (attempt $GITHUB_RUN_ATTEMPT)]($attempt) and expand the failed step in **Restore from S3 and verify the waitlist** for the error. A passing drill restores visitors 1–3 to their seats, keeps visitors 4–6 in waitlist order, and promotes visitor 4 when visitor 2 cancels.
+
+          Trigger: $GITHUB_EVENT_NAME · [Workflow commit]($commit)
+
+          $marker
+          EOF
