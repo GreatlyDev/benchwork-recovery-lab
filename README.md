@@ -27,3 +27,7 @@ The script starts PostgreSQL 17, seeds the queue, and writes a custom-format `pg
 On the empty target, `pg_restore` runs in one transaction. The drill compares all six rows with the source, including queue IDs, token hashes and expiry timestamps. It checks each visitor's seat or waitlist position through Benchwork's SQL function. Then it registers a seventh visitor and cancels the second visitor's seat. The fourth visitor must move into the open seat, with fifth, sixth and seventh still waiting in that order.
 
 A passing run writes `report.json` beside the archive. The elapsed time starts after source removal and ends once the restored rows and visitor positions pass. It includes starting the replacement server. Absolute expiry timestamps survive recovery, so a later restore of the same archive will show expired registrations once their original 30 minutes have passed.
+
+## Inspect a CI run
+
+[GitHub Actions](https://github.com/GreatlyDev/benchwork-recovery-lab/actions/workflows/recovery.yml) runs the same drill on pull requests and merges to `main`. Open a run summary for its seat order, promotion result, elapsed time and archive checksum. Each successful run keeps its JSON report for 14 days. To repeat the drill from GitHub, open the workflow and select **Run workflow**.

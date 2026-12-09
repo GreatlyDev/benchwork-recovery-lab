@@ -1,0 +1,35 @@
+name: PostgreSQL recovery drill
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  restore:
+    name: Restore and verify the queue
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Back up, restore and verify
+        run: python3 drill.py
+      - name: Summarize the recovered queue
+        run: |
+          jq -r '"Confirmed in order: " + (.confirmed_in_order | join(", ")),
+                 "", "Waitlist in order: " + (.waitlist_in_order | join(", ")),
+                 "", "Promoted after cancellation: " + .promoted,
+                 "", "Verified restore: " + (.seconds_to_verified_restore | tostring) + " seconds",
+                 "", "Archive SHA-256: `" + .archive_sha256 + "`"' \
+            artifacts/drill-*/report.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Save verification report
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: recovery-report
+          path: artifacts/drill-*/report.json
+          if-no-files-found: error
+          retention-days: 14
