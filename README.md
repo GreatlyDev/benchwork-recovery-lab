@@ -39,7 +39,7 @@ aws sts get-caller-identity
 $env:TF_VAR_account_id = Read-Host "Intended 12-digit AWS account ID"
 $env:TF_VAR_region = $env:AWS_REGION
 terraform -chdir=terraform init
-terraform -chdir=terraform plan -out=lab.tfplan
+terraform -chdir=terraform plan '-out=lab.tfplan'
 terraform -chdir=terraform apply lab.tfplan
 $bucket = terraform -chdir=terraform output -raw bucket_name
 python drill.py --s3-bucket $bucket
