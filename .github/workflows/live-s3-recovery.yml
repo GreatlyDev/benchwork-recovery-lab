@@ -26,6 +26,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      verified_at: ${{ steps.report.outputs.verified_at }}
+      verified_url: ${{ steps.report.outputs.verified_url }}
     permissions:
       contents: read
       id-token: write
@@ -49,6 +52,7 @@ jobs:
           : "${BACKUP_BUCKET:?Set the RECOVERY_S3_BUCKET repository secret}"
           python3 drill.py --s3-bucket "$BACKUP_BUCKET" --alert-test "$ALERT_TEST"
       - name: Publish the verified queue
+        id: report
         run: |
           jq -e 'select(.s3.version_id != null and .s3.version_id != "null") |
             {confirmed_in_order, waitlist_in_order, canceled_after_restore, promoted,
@@ -60,6 +64,8 @@ jobs:
             "", "Remaining waitlist: " + (.remaining_waitlist | join(", ")),
             "", "Verified restore: " + (.seconds_to_verified_restore | tostring) + " seconds",
             "", "Archive SHA-256: `" + .archive_sha256 + "`"' recovery-report.json >> "$GITHUB_STEP_SUMMARY"
+          date -u '+verified_at=%Y-%m-%dT%H:%M:%SZ' >> "$GITHUB_OUTPUT"
+          echo "verified_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: live-s3-recovery-report
@@ -108,3 +114,23 @@ jobs:
 
           $marker
           EOF
+
+  resolve:
+    name: Close alerts after verified recovery
+    needs: recover
+    if: ${{ needs.recover.result == 'success' && (inputs.alert_test || 'none') == 'none' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Link the passing run and close its recovery alerts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_AT: ${{ needs.recover.outputs.verified_at }}
+          RECOVERY_URL: ${{ needs.recover.outputs.verified_url }}
+        run: python3 close_recovery_alerts.py

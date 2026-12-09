@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Check S3 backup safeguards
+      - name: Check S3 backup and alert safeguards
         run: python3 -m unittest discover -s tests
       - name: Back up, restore and verify
         run: python3 drill.py
