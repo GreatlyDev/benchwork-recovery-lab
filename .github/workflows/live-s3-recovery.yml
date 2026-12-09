@@ -1,0 +1,58 @@
+name: Live S3 recovery drill
+
+on:
+  schedule:
+    - cron: '17 9 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: live-s3-recovery
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    name: Restore from S3 and verify the waitlist
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Assume the lab role
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.RECOVERY_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.RECOVERY_AWS_REGION }}
+          role-duration-seconds: 900
+          role-session-name: benchwork-${{ github.run_id }}-${{ github.run_attempt }}
+          mask-aws-account-id: true
+      - name: Back up to S3 and recover the queue
+        env:
+          BACKUP_BUCKET: ${{ secrets.RECOVERY_S3_BUCKET }}
+        run: |
+          : "${BACKUP_BUCKET:?Set the RECOVERY_S3_BUCKET repository secret}"
+          python3 drill.py --s3-bucket "$BACKUP_BUCKET"
+      - name: Publish the verified queue
+        run: |
+          jq -e 'select(.s3.version_id != null and .s3.version_id != "null") |
+            {confirmed_in_order, waitlist_in_order, canceled_after_restore, promoted,
+             remaining_waitlist, archive_bytes, archive_sha256, seconds_to_verified_restore,
+             backup_source: "Amazon S3"}' artifacts/drill-*/report.json > recovery-report.json
+          jq -r '"Confirmed seats: " + (.confirmed_in_order | join(", ")),
+            "", "Waitlist after restore: " + (.waitlist_in_order | join(", ")),
+            "", "Promoted after cancellation: " + .promoted,
+            "", "Remaining waitlist: " + (.remaining_waitlist | join(", ")),
+            "", "Verified restore: " + (.seconds_to_verified_restore | tostring) + " seconds",
+            "", "Archive SHA-256: `" + .archive_sha256 + "`"' recovery-report.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-s3-recovery-report
+          path: recovery-report.json
+          if-no-files-found: error
+          retention-days: 14
