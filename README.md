@@ -58,6 +58,29 @@ Terraform creates a versioned bucket with all four public access blocks, ACLs di
 
 S3 storage and requests use standard AWS pricing. The lifecycle rule expires current backups after seven days and removes noncurrent versions after one more day. S3 processes expirations asynchronously. Keep the local Terraform state for later management. To retire the lab, empty all versions and delete markers from its bucket, then review and run `terraform -chdir=terraform destroy`. Terraform refuses to delete a nonempty bucket.
 
+## Weekly live drill
+
+Every Monday at 09:17 UTC, GitHub Actions seeds the sample database, backs it up to S3 and restores that exact object version into a new PostgreSQL container. The job fails if the archive checksum, any reservation, any waitlist position or the promotion after cancellation changes. To run it on demand, select **Run workflow** on `main`. Each successful run publishes the queue order in its summary and keeps a JSON report for 14 days. [Live S3 recovery runs](https://github.com/GreatlyDev/benchwork-recovery-lab/actions/workflows/live-s3-recovery.yml)
+
+The runner requests a 15-minute AWS session through GitHub OIDC. The role trusts the repository's immutable owner and repository IDs on `main`. It can check the lab bucket's public access and versioning settings, write a drill archive and retrieve an archive by version.
+
+The IAM configuration has its own Terraform state under `terraform/github-actions`. For initial setup in an account without a GitHub OIDC provider, use the AWS profile, region and account ID from the bucket setup above. Run these commands from the repository root with the GitHub CLI signed in:
+
+```powershell
+$repo = gh repo view --json nameWithOwner --jq '.nameWithOwner'
+$env:TF_VAR_bucket_name = terraform -chdir=terraform output -raw bucket_name
+$env:TF_VAR_github_subject_prefix = gh api "repos/$repo/actions/oidc/customization/sub" --jq '.sub_claim_prefix'
+terraform -chdir=terraform/github-actions init
+terraform -chdir=terraform/github-actions plan '-out=scheduled.tfplan'
+terraform -chdir=terraform/github-actions apply scheduled.tfplan
+$role = terraform -chdir=terraform/github-actions output -raw role_arn
+gh secret set RECOVERY_AWS_ROLE_ARN --repo $repo --body $role
+gh variable set RECOVERY_AWS_REGION --repo $repo --body $env:AWS_REGION
+gh secret set RECOVERY_S3_BUCKET --repo $repo --body $env:TF_VAR_bucket_name
+```
+
+To pause the weekly runs, open the live workflow in GitHub Actions and select **Disable workflow** from its menu.
+
 ## Inspect a CI run
 
 [GitHub Actions](https://github.com/GreatlyDev/benchwork-recovery-lab/actions/workflows/recovery.yml) runs the same drill on pull requests and merges to `main`. Open a run summary for its seat order, promotion result, elapsed time and archive checksum. Each successful run keeps its JSON report for 14 days. To repeat the drill from GitHub, open the workflow and select **Run workflow**.

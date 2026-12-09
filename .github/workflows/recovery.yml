@@ -23,6 +23,9 @@ jobs:
       - run: terraform -chdir=terraform init -backend=false -input=false -lockfile=readonly
       - run: terraform -chdir=terraform validate
       - run: terraform -chdir=terraform test
+      - run: terraform -chdir=terraform/github-actions init -backend=false -input=false -lockfile=readonly
+      - run: terraform -chdir=terraform/github-actions validate
+      - run: terraform -chdir=terraform/github-actions test
   restore:
     name: Restore and verify the queue
     runs-on: ubuntu-latest
