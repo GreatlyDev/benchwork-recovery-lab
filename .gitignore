@@ -2,3 +2,10 @@ __pycache__/
 *.dump
 artifacts/
 .env*
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+crash.log
