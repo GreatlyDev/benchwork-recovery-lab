@@ -15,12 +15,16 @@ def list_records(endpoint):
     return [record for page in json.loads(pages) for record in page]
 
 
+def is_failure_record(record):
+    return ((record.get("user") or {}).get("login") == BOT
+            and ALERT_MARKER.search(record.get("body") or "") is not None)
+
+
 def is_recovery_alert(issue, verified_at):
     # Both timestamps use GitHub's UTC format with second precision. A retried
     # closure job must not resolve a failure that occurred after its proof.
     return (issue["state"] == "open" and "pull_request" not in issue
-            and (issue.get("user") or {}).get("login") == BOT and issue["created_at"] <= verified_at
-            and ALERT_MARKER.search(issue.get("body") or "") is not None)
+            and issue["created_at"] <= verified_at and is_failure_record(issue))
 
 
 def close_alerts(repo, verified_at, run_url):
@@ -37,9 +41,13 @@ def close_alerts(repo, verified_at, run_url):
             continue
         number = issue["number"]
         comments = f"{endpoint}/{number}/comments"
+        history = list_records(f"{comments}?per_page=100")
+        if any(is_failure_record(comment) and comment["created_at"] > verified_at for comment in history):
+            print(f"Keeping recovery alert #{number} open for a failure reported after this restore")
+            continue
         # If closing fails after the comment posts, a retry can reuse the evidence.
         if not any((comment.get("user") or {}).get("login") == BOT and evidence == comment["body"]
-                   for comment in list_records(f"{comments}?per_page=100")):
+                   for comment in history):
             subprocess.run(["gh", "api", comments, "--method", "POST", "--input", "-", "--silent"],
                            input=json.dumps({"body": evidence}), text=True, check=True)
         subprocess.run(["gh", "api", f"{endpoint}/{number}", "--method", "PATCH", "--silent",

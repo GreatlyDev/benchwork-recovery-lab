@@ -74,7 +74,7 @@ jobs:
           retention-days: 14
 
   alert:
-    name: Open a recovery failure issue
+    name: Record the failure on the recovery issue
     needs: recover
     if: ${{ always() && needs.recover.result == 'failure' }}
     runs-on: ubuntu-latest
@@ -89,31 +89,52 @@ jobs:
         run: |
           set -euo pipefail
           marker="<!-- live-s3-recovery-run=$GITHUB_RUN_ID -->"
-          # A rerun keeps its run ID. Include closed issues so a retry cannot reopen a drill incident.
-          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100&creator=github-actions%5Bbot%5D" |
-            jq -r --arg marker "$marker" '.[] | select(.pull_request == null and ((.body // "") | contains($marker))) | .html_url')
+          endpoint="repos/$GITHUB_REPOSITORY/issues"
+          alerts=$(gh api --paginate --slurp "$endpoint?state=all&per_page=100&creator=github-actions%5Bbot%5D" |
+            jq '[.[][] | select(.pull_request == null and ((.body // "") | test("^<!-- live-s3-recovery-run=[0-9]+ -->\\r?$"; "m")))]')
+          existing=$(jq -r --arg marker "$marker" '.[] | select(.body | contains($marker)) | .html_url' <<< "$alerts")
           if [[ -n "$existing" ]]; then
             echo "Issue already recorded: $existing"
             exit 0
           fi
 
-          title="Live S3 recovery failed (run $GITHUB_RUN_NUMBER)"
+          # Follow-up failures are recorded in comments. On retry, also look at
+          # closed alerts so retrying an old run cannot start a new incident.
+          candidates=$(jq -r --arg attempt "$GITHUB_RUN_ATTEMPT" '
+            .[] | select(.comments > 0 and (.state == "open" or $attempt != "1")) | .number
+          ' <<< "$alerts")
+          for number in $candidates; do
+            recorded=$(gh api --paginate "$endpoint/$number/comments?per_page=100" |
+              jq -r --arg marker "$marker" '.[] | select(.user.login == "github-actions[bot]" and ((.body // "") | contains($marker))) | .html_url')
+            if [[ -n "$recorded" ]]; then
+              echo "Failure already recorded: $recorded"
+              exit 0
+            fi
+          done
+
           context="The live S3 backup and recovery job failed."
           if [[ "$ALERT_TEST" != none ]]; then
-            title="Alert test ($ALERT_TEST) for S3 recovery run $GITHUB_RUN_NUMBER"
             context="This manual alert test requested the **$ALERT_TEST** failure on the disposable PostgreSQL target."
           fi
           attempt="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
           commit="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA"
-          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file - <<EOF
+          body="$RUNNER_TEMP/recovery-failure.md"
+          cat > "$body" <<EOF
           $context
 
-          Open the [failed run (attempt $GITHUB_RUN_ATTEMPT)]($attempt) and expand the failed step in **Restore from S3 and verify the waitlist** for the error. A passing drill restores visitors 1–3 to their seats, keeps visitors 4–6 in waitlist order, and promotes visitor 4 when visitor 2 cancels.
+          Open [run $GITHUB_RUN_NUMBER, attempt $GITHUB_RUN_ATTEMPT]($attempt) and expand the failed step in **Restore from S3 and verify the waitlist** for the error.
 
           Trigger: $GITHUB_EVENT_NAME · [Workflow commit]($commit)
 
           $marker
           EOF
+          # The workflow concurrency group serializes issue updates and closures.
+          open_issue=$(jq -r 'map(select(.state == "open")) | min_by(.number) | .number // empty' <<< "$alerts")
+          if [[ -n "$open_issue" ]]; then
+            gh issue comment "$open_issue" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "Live S3 recovery failures starting with run $GITHUB_RUN_NUMBER" --body-file "$body"
+          fi
 
   resolve:
     name: Close alerts after verified recovery
