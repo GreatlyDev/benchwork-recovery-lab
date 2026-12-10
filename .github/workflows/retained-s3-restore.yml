@@ -1,0 +1,61 @@
+name: Restore a retained S3 backup
+
+on:
+  workflow_dispatch:
+    inputs:
+      archive_sha256:
+        description: SHA-256 from the original backup report
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  restore:
+    name: Verify retained reservations and current availability
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.RECOVERY_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.RECOVERY_AWS_REGION }}
+          role-duration-seconds: 900
+          role-session-name: retained-${{ github.run_id }}-${{ github.run_attempt }}
+          mask-aws-account-id: true
+          inline-session-policy: >-
+            {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObjectVersion",
+            "Resource":"arn:aws:s3:::${{ secrets.RECOVERY_S3_BUCKET }}/drills/*/benchwork.dump"}]}
+      - name: Download and verify the selected backup
+        env:
+          RECEIPT: ${{ secrets.RECOVERY_RETAINED_RECEIPT }}
+          EXPECTED_DIGEST: ${{ inputs.archive_sha256 }}
+        run: |
+          : "${RECEIPT:?Set RECOVERY_RETAINED_RECEIPT to the original private receipt}"
+          umask 077
+          receipt="$RUNNER_TEMP/retained-receipt.json"
+          trap 'rm -f "$receipt"' EXIT
+          printf '%s' "$RECEIPT" > "$receipt"
+          jq -er '.s3 | .bucket,.key,.version_id' "$receipt" | while IFS= read -r value; do
+            echo "::add-mask::$value"
+          done
+          python3 restore_retained.py --receipt "$receipt" --expected-sha256 "$EXPECTED_DIGEST" > retained-report.json
+          jq -r '"Backup uploaded: " + .backup_last_modified,
+            "", "Archived seats: " + (.archived_confirmed | join(", ")),
+            "", "Archived waitlist: " + (.archived_waitlist | join(", ")),
+            "", "Now confirmed: " + (.active_confirmed | length | tostring),
+            "", "Now waitlisted: " + (.active_waitlist | length | tostring),
+            "", "Expired: " + (.expired_visitors | length | tostring)' retained-report.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retained-recovery-report
+          path: retained-report.json
+          if-no-files-found: error
+          retention-days: 14

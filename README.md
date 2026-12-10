@@ -58,6 +58,26 @@ Terraform creates a versioned bucket with all four public access blocks, ACLs di
 
 S3 storage and requests use standard AWS pricing. The lifecycle rule expires current backups after seven days and removes noncurrent versions after one more day. S3 processes expirations asynchronously. Keep the local Terraform state for later management. To retire the lab, empty all versions and delete markers from its bucket, then review and run `terraform -chdir=terraform destroy`. Terraform refuses to delete a nonempty bucket.
 
+## Restore an older S3 version
+
+Keep the original private `report.json` from the S3 drill. It records the bucket, key, version ID and archive SHA-256. While that version is retained in S3, you can replay it in a fresh PostgreSQL 17 container, even if the original database and local dump are gone. From the repo root, with Docker running and the lab AWS profile selected:
+
+```powershell
+$receipt = Read-Host "Path to the original S3 drill report.json"
+python restore_retained.py --receipt $receipt
+```
+
+The replay downloads the exact object version and verifies its bytes against both S3's checksum and the original report. It checks all six saved queue IDs and visitor identities, including the gap left by the canceled registration. It then calls the app's status function for each visitor. A backup older than the 30-minute registration window should still contain the original seats and waitlist, with all six reservations expired in the app.
+
+To run the same check on GitHub, set the masked receipt and dispatch from `main`. The workflow requires the digest of the selected archive and requests an AWS session scoped to reading lab object versions. The run publishes the backup timestamp, digest, saved queue and current availability. [Retained restore runs](https://github.com/GreatlyDev/benchwork-recovery-lab/actions/workflows/retained-s3-restore.yml)
+
+```powershell
+$original = Get-Content -Raw -LiteralPath $receipt | ConvertFrom-Json
+$selection = @{s3=$original.s3; archive_sha256=$original.archive_sha256} | ConvertTo-Json -Depth 4 -Compress
+$selection | gh secret set RECOVERY_RETAINED_RECEIPT
+gh workflow run retained-s3-restore.yml --ref main -f "archive_sha256=$($original.archive_sha256)"
+```
+
 ## Weekly live drill
 
 Every Monday at 09:17 UTC, GitHub Actions seeds the sample database, backs it up to S3 and restores that exact object version into a new PostgreSQL container. The job fails if the archive checksum, any reservation, any waitlist position or the promotion after cancellation changes. To run it on demand, select **Run workflow** on `main`. Each successful run publishes the queue order in its summary and keeps a JSON report for 14 days. [Live S3 recovery runs](https://github.com/GreatlyDev/benchwork-recovery-lab/actions/workflows/live-s3-recovery.yml)

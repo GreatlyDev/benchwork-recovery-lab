@@ -38,6 +38,22 @@ jobs:
         run: bash tests/group_recovery_failures.sh
       - name: Back up, restore and verify
         run: python3 drill.py
+      - name: Replay the saved archive and verify expiration
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from drill import SEATS, WAITLIST, fresh_server, restore_dump, sql
+          from restore_retained import verify_restored_queue
+
+          archive, = Path("artifacts").glob("drill-*/benchwork.dump")
+          with fresh_server() as server:
+              restore_dump(server, archive.read_bytes())
+              fresh = verify_restored_queue(server)
+              assert fresh["active_confirmed"] == SEATS and fresh["active_waitlist"] == WAITLIST
+              sql(server, "UPDATE workshop_private.registrations SET expires_at = now() - interval '1 hour'")
+              expired = verify_restored_queue(server)
+              assert expired["archived_waitlist"] == WAITLIST and expired["expired_visitors"] == SEATS + WAITLIST
+          PY
       - name: Summarize the recovered queue
         run: |
           jq -r '"Confirmed in order: " + (.confirmed_in_order | join(", ")),
