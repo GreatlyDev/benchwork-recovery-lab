@@ -91,7 +91,8 @@ jobs:
           marker="<!-- live-s3-recovery-run=$GITHUB_RUN_ID -->"
           endpoint="repos/$GITHUB_REPOSITORY/issues"
           alerts=$(gh api --paginate --slurp "$endpoint?state=all&per_page=100&creator=github-actions%5Bbot%5D" |
-            jq '[.[][] | select(.pull_request == null and ((.body // "") | test("^<!-- live-s3-recovery-run=[0-9]+ -->\\r?$"; "m")))]')
+            jq '[.[][] | select(.pull_request == null) |
+              select(any((.body // "" | split("\n"))[]; test("^<!-- live-s3-recovery-run=[0-9]+ -->\r?$")))]')
           existing=$(jq -r --arg marker "$marker" '.[] | select(.body | contains($marker)) | .html_url' <<< "$alerts")
           if [[ -n "$existing" ]]; then
             echo "Issue already recorded: $existing"
