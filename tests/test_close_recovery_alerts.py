@@ -20,6 +20,15 @@ class RecoveryClosureTests(unittest.TestCase):
 
     @patch("close_recovery_alerts.subprocess.run")
     @patch("close_recovery_alerts.list_records")
+    def test_retried_closure_preserves_a_later_failure_on_the_same_issue(self, records, write):
+        later_failure = {"user": {"login": alerts.BOT}, "created_at": "2026-12-09T13:00:00Z",
+                         "body": "Second failure\n\n<!-- live-s3-recovery-run=12346 -->"}
+        records.side_effect = [[self.issue], [later_failure]]
+        alerts.close_alerts("example/lab", self.verified, self.run_url)
+        write.assert_not_called()
+
+    @patch("close_recovery_alerts.subprocess.run")
+    @patch("close_recovery_alerts.list_records")
     def test_retry_after_comment_posts_only_closes_the_issue(self, records, write):
         records.side_effect = [[self.issue], []]
         alerts.close_alerts("example/lab", self.verified, self.run_url)
