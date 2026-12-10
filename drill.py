@@ -62,12 +62,18 @@ def action(server, operation, visitor):
 
 
 def verify_places(server, seats, waiting):
-    for visitor in seats + waiting:
-        result = action(server, "status", visitor)
+    statuses = {visitor: action(server, "status", visitor) for visitor in seats + waiting}
+    verify_statuses(statuses, seats, waiting)
+
+
+def verify_statuses(statuses, seats, waiting):
+    for visitor, result in statuses.items():
         if visitor in seats:
             registration = {"status": "confirmed", "position": None}
-        else:
+        elif visitor in waiting:
             registration = {"status": "waitlisted", "position": waiting.index(visitor) + 1}
+        else:
+            registration = None
         require_equal(result, {"capacity": 3, "confirmed": len(seats), "waiting": len(waiting),
                                "registration": registration}, visitor)
 
@@ -111,6 +117,12 @@ def download_backup(backup, destination):
                  "--version-id", backup["version_id"], "--expected-bucket-owner", backup["owner"],
                  "--checksum-mode", "ENABLED", str(destination))
     require_equal(result.get("VersionId"), backup["version_id"], "downloaded S3 version")
+    return result
+
+
+def restore_dump(server, saved, database="benchwork"):
+    docker("exec", "-i", server, "pg_restore", "--exit-on-error", "--single-transaction",
+           "--no-owner", "-U", "postgres", "-d", database, data=saved)
 
 
 def main():
@@ -150,8 +162,7 @@ def main():
     require_equal(digest, checksum.read_text(encoding="ascii").strip(), "archive SHA-256")
     with fresh_server() as recovered:
         database = "missing_alert_test_db" if args.alert_test == "restore-target" else "benchwork"
-        docker("exec", "-i", recovered, "pg_restore", "--exit-on-error", "--single-transaction",
-               "--no-owner", "-U", "postgres", "-d", database, data=saved)
+        restore_dump(recovered, saved, database)
         if args.alert_test == "waitlist-order":
             # Rejoin at the end: the counts stay correct but the FIFO order changes.
             action(recovered, "cancel", "fourth")
